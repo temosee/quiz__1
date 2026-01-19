@@ -12,7 +12,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -21,9 +33,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,45 +71,59 @@ val AnimeAccent = Color(0xFFFF4081)
 val CorrectGreen = Color(0xFF00C853)
 val WrongRed = Color(0xFFFF1744)
 
+sealed class Screen {
+    object Start : Screen()
+    object Quiz : Screen()
+    object Result : Screen()
+}
+
+data class QuizUiState(
+    val currentScreen: Screen = Screen.Start,
+    val currentQuestionIndex: Int = 0,
+    val userAnswers: List<Int?> = emptyList(),
+    val score: Int = 0,
+    val isAnswered: Boolean = false
+)
+
 class QuizViewModel : ViewModel() {
-    var currentScreen by mutableStateOf("start")
-        private set
-    
-    var currentQuestionIndex by mutableIntStateOf(0)
-        private set
-    
-    var userAnswers by mutableStateOf(listOf<Int?>())
-        private set
-    
-    var score by mutableIntStateOf(0)
+    var uiState by mutableStateOf(QuizUiState())
         private set
 
     fun startQuiz() {
-        currentQuestionIndex = 0
-        score = 0
-        userAnswers = List(quizQuestions.size) { null }
-        currentScreen = "quiz"
+        uiState = QuizUiState(
+            currentScreen = Screen.Quiz,
+            userAnswers = List(quizQuestions.size) { null }
+        )
     }
 
     fun selectOption(index: Int) {
-        val newList = userAnswers.toMutableList()
-        newList[currentQuestionIndex] = index
-        userAnswers = newList
+        if (uiState.isAnswered) return
+
+        val newList = uiState.userAnswers.toMutableList()
+        newList[uiState.currentQuestionIndex] = index
+        uiState = uiState.copy(userAnswers = newList, isAnswered = true)
     }
 
     fun nextQuestion() {
-        if (userAnswers[currentQuestionIndex] == quizQuestions[currentQuestionIndex].correctIndex) {
-            score++
-        }
-        if (currentQuestionIndex < quizQuestions.size - 1) {
-            currentQuestionIndex++
+        val isCorrect = uiState.userAnswers[uiState.currentQuestionIndex] == quizQuestions[uiState.currentQuestionIndex].correctIndex
+        val newScore = if (isCorrect) uiState.score + 1 else uiState.score
+
+        if (uiState.currentQuestionIndex < quizQuestions.size - 1) {
+            uiState = uiState.copy(
+                currentQuestionIndex = uiState.currentQuestionIndex + 1,
+                score = newScore,
+                isAnswered = false
+            )
         } else {
-            currentScreen = "result"
+            uiState = uiState.copy(
+                currentScreen = Screen.Result,
+                score = newScore
+            )
         }
     }
 
     fun restart() {
-        currentScreen = "start"
+        uiState = QuizUiState()
     }
 }
 
@@ -97,21 +136,19 @@ class MainActivity : ComponentActivity() {
                 val viewModel: QuizViewModel = viewModel()
                 Surface(modifier = Modifier.fillMaxSize(), color = AnimeDeepPurple) {
                     AnimatedContent(
-                        targetState = viewModel.currentScreen,
+                        targetState = viewModel.uiState.currentScreen,
                         transitionSpec = { fadeIn() togetherWith fadeOut() },
                         label = "screenTransition"
                     ) { screen ->
                         when (screen) {
-                            "start" -> StartScreen(onStartClick = { viewModel.startQuiz() })
-                            "quiz" -> QuestionScreen(
-                                questionIndex = viewModel.currentQuestionIndex,
-                                selectedOptionIndex = viewModel.userAnswers.getOrNull(viewModel.currentQuestionIndex),
+                            is Screen.Start -> StartScreen(onStartClick = { viewModel.startQuiz() })
+                            is Screen.Quiz -> QuestionScreen(
+                                uiState = viewModel.uiState,
                                 onOptionSelect = { viewModel.selectOption(it) },
                                 onNextClick = { viewModel.nextQuestion() }
                             )
-                            "result" -> ResultScreen(
-                                score = viewModel.score,
-                                userAnswers = viewModel.userAnswers,
+                            is Screen.Result -> ResultScreen(
+                                uiState = viewModel.uiState,
                                 onRestartClick = { viewModel.restart() }
                             )
                         }
@@ -288,13 +325,13 @@ fun StartScreen(onStartClick: () -> Unit) {
 
 @Composable
 fun QuestionScreen(
-    questionIndex: Int,
-    selectedOptionIndex: Int?,
+    uiState: QuizUiState,
     onOptionSelect: (Int) -> Unit,
     onNextClick: () -> Unit
 ) {
+    val questionIndex = uiState.currentQuestionIndex
+    val selectedOptionIndex = uiState.userAnswers.getOrNull(questionIndex)
     val question = quizQuestions[questionIndex]
-    val isAnswered = selectedOptionIndex != null
     val progress by animateFloatAsState(targetValue = (questionIndex + 1).toFloat() / quizQuestions.size, label = "progress")
 
     Column(
@@ -362,7 +399,7 @@ fun QuestionScreen(
                 
                 val surfaceColor by animateColorAsState(
                     targetValue = when {
-                        !isAnswered -> Color.White.copy(alpha = 0.05f)
+                        !uiState.isAnswered -> Color.White.copy(alpha = 0.05f)
                         isCorrect -> CorrectGreen
                         isSelected -> WrongRed
                         else -> Color.White.copy(alpha = 0.02f)
@@ -371,23 +408,23 @@ fun QuestionScreen(
                 )
 
                 Surface(
-                    onClick = { if (!isAnswered) onOptionSelect(index) },
+                    onClick = { onOptionSelect(index) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
                     color = surfaceColor,
-                    border = BorderStroke(1.dp, if (isAnswered && (isCorrect || isSelected)) Color.Transparent else Color.White.copy(alpha = 0.08f))
+                    border = BorderStroke(1.dp, if (uiState.isAnswered && (isCorrect || isSelected)) Color.Transparent else Color.White.copy(alpha = 0.08f))
                 ) {
                     Row(modifier = Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = option,
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodyLarge,
-                            color = if (isAnswered && (isCorrect || isSelected)) Color.White else Color.White.copy(alpha = 0.9f),
-                            fontWeight = if (isAnswered && isCorrect) FontWeight.Black else FontWeight.Bold,
+                            color = if (uiState.isAnswered && (isCorrect || isSelected)) Color.White else Color.White.copy(alpha = 0.9f),
+                            fontWeight = if (uiState.isAnswered && isCorrect) FontWeight.Black else FontWeight.Bold,
                             fontSize = 18.sp,
                             fontFamily = FontFamily.SansSerif
                         )
-                        if (isAnswered) {
+                        if (uiState.isAnswered) {
                             Icon(
                                 imageVector = if (isCorrect) Icons.Default.CheckCircle else Icons.Default.Close,
                                 contentDescription = null,
@@ -402,7 +439,7 @@ fun QuestionScreen(
 
         Button(
             onClick = onNextClick,
-            enabled = isAnswered,
+            enabled = uiState.isAnswered,
             modifier = Modifier.fillMaxWidth().height(72.dp).padding(vertical = 4.dp),
             shape = RoundedCornerShape(36.dp),
             colors = ButtonDefaults.buttonColors(containerColor = AnimeAccent)
@@ -414,7 +451,7 @@ fun QuestionScreen(
 }
 
 @Composable
-fun ResultScreen(score: Int, userAnswers: List<Int?>, onRestartClick: () -> Unit) {
+fun ResultScreen(uiState: QuizUiState, onRestartClick: () -> Unit) {
     var showDetails by remember { mutableStateOf(false) }
 
     Column(
@@ -448,10 +485,10 @@ fun ResultScreen(score: Int, userAnswers: List<Int?>, onRestartClick: () -> Unit
                 )
                 Spacer(Modifier.height(8.dp))
                 
-                val percentage = (score * 100) / quizQuestions.size
+                val percentage = (uiState.score * 100) / quizQuestions.size
                 
                 Text(
-                    "$score / ${quizQuestions.size}",
+                    "${uiState.score} / ${quizQuestions.size}",
                     style = MaterialTheme.typography.displayLarge,
                     fontWeight = FontWeight.Black,
                     color = Color.White,
@@ -570,7 +607,7 @@ fun ResultScreen(score: Int, userAnswers: List<Int?>, onRestartClick: () -> Unit
                 }
                 
                 itemsIndexed(quizQuestions) { index, q ->
-                    val userAns = userAnswers[index]
+                    val userAns = uiState.userAnswers[index]
                     val isCorrect = userAns == q.correctIndex
                     
                     Card(
